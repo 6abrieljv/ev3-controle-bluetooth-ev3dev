@@ -48,6 +48,8 @@ sudo systemctl status ev3main.service --no-pager
 
 # Replace $USER placeholder with actual user for remote execution
 $remoteCmd = $remoteCmd -replace '\$USER', $User
+# tira o fim de linha do Windows (CR): o bash do EV3 nao entende
+$remoteCmd = $remoteCmd -replace "`r", ""
 
 Write-Host "Running remote setup commands..."
 ssh -t $User@$HostName $remoteCmd
