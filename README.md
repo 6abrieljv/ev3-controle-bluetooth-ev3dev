@@ -28,7 +28,9 @@ qualquer motivo, o systemd abre ele de novo em 3 segundos.
 |---|---|
 | Analogico esquerdo CIMA/BAIXO | frente / re |
 | Analogico esquerdo ESQ/DIR | vira |
-| **X** (PS4) | volta ao menu |
+| **X** (segurar) | gira o motor da porta **A** para um lado |
+| **Bolinha / O** (segurar) | gira o motor da porta **A** para o outro lado |
+| Segurar **OPTIONS** 1 s e soltar (PS4) | volta ao menu |
 | Segurar **START** 1 s e soltar (PS3 e controles genericos) | volta ao menu |
 | **VOLTAR** no EV3 | volta ao menu |
 
@@ -36,6 +38,10 @@ Se o controle desconectar, o robo para e espera ele voltar (aperte PS).
 
 Motores: **B** = esquerdo, **C** = direito (mude `MOTOR_LEFT`/`MOTOR_RIGHT` no
 `main.py`). Se andar ao contrario, use `INVERT_THROTTLE` / `INVERT_TURN`.
+
+Motor extra (garra/braco) na porta **A**: grande ou medio, e opcional. Ajuste
+`MOTOR_EXTRA_VEL` (velocidade em %), `MOTOR_EXTRA_INVERTER` (se girar ao
+contrario) e `MOTOR_EXTRA_PARADA` (`hold` segura a posicao, `coast` solta).
 
 ## ✅ Requisitos
 

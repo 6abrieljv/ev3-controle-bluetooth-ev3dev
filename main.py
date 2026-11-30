@@ -15,7 +15,8 @@ Opcoes:
   Brickman     - abre o menu normal do ev3dev
   Desligar     - desliga o EV3
 
-Dirigindo: PS4 = X volta ao menu | outros = segure START 1 s | EV3 = VOLTAR.
+Dirigindo: analogico esquerdo anda; X / bolinha giram o motor da porta A.
+Menu: PS4 = segure OPTIONS 1 s | outros = segure START 1 s | EV3 = VOLTAR.
 
 Compativel com Python 3.5 (ev3dev stretch): NAO usar f-strings.
 """
@@ -56,25 +57,38 @@ QUIT_HOLD_S = 1.0        # PS3: tempo segurando START para voltar ao menu
 MOTOR_RIGHT = ev3.OUTPUT_C
 MOTOR_LEFT = ev3.OUTPUT_B
 
+# Motor extra (garra/braco) na porta A: X gira para um lado, bolinha (O) para
+# o outro. Funciona com motor grande ou medio. Se nao tiver motor na A, ignora.
+MOTOR_EXTRA = ev3.OUTPUT_A
+MOTOR_EXTRA_VEL = 70          # % da velocidade maxima do motor
+MOTOR_EXTRA_INVERTER = False  # True se X girar para o lado errado
+MOTOR_EXTRA_PARADA = "hold"   # "hold" segura a posicao; "coast" solta
+
 # Codigos de botao (linux/input-event-codes.h)
 BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST = 304, 305, 307, 308
 BTN_SELECT, BTN_START, BTN_MODE = 314, 315, 316
 
-# Botao que volta ao menu, por controle. hold=0 -> na hora; >0 -> segurar.
+# Por controle:
+#   quit/hold  = botao que volta ao menu (hold = segundos segurando)
+#   a_frente   = botao que gira o motor A para frente (X)
+#   a_tras     = botao que gira o motor A para tras (bolinha / O)
 PROFILES = {
     # PS3 kernel novo: X=304 O=305 Tri=307 Quad=308 SELECT=314 START=315 PS=316
     "ps3": {"label": "PS3", "quit": [BTN_START], "hold": QUIT_HOLD_S,
-            "dica": "Segure START"},
+            "a_frente": BTN_SOUTH, "a_tras": BTN_EAST, "dica": "Segure START"},
     # PS3 kernel antigo: X=302 O=301 Tri=300 Quad=303 SELECT=288 START=291
     "ps3_old": {"label": "PS3", "quit": [291], "hold": QUIT_HOLD_S,
-                "dica": "Segure START"},
+                "a_frente": 302, "a_tras": 301, "dica": "Segure START"},
     # PS4 kernel novo: X=304 O=305 Tri=307 Quad=308 SHARE=314 OPTIONS=315
-    "ps4": {"label": "PS4", "quit": [BTN_SOUTH], "hold": 0, "dica": "X = menu"},
-    # PS4 kernel antigo: Quad=304 X=305 O=306 Tri=307 (o 305 do codigo original)
-    "ps4_old": {"label": "PS4", "quit": [305], "hold": 0, "dica": "X = menu"},
-    # Xbox / genericos
+    "ps4": {"label": "PS4", "quit": [BTN_START], "hold": QUIT_HOLD_S,
+            "a_frente": BTN_SOUTH, "a_tras": BTN_EAST, "dica": "Segure OPTIONS"},
+    # PS4 kernel antigo: Quad=304 X=305 O=306 Tri=307 SHARE=312 OPTIONS=313
+    "ps4_old": {"label": "PS4", "quit": [313], "hold": QUIT_HOLD_S,
+                "a_frente": 305, "a_tras": 306, "dica": "Segure OPTIONS"},
+    # Xbox / genericos: A=304 B=305
     "generic": {"label": "Controle", "quit": [BTN_START, BTN_SELECT],
-                "hold": QUIT_HOLD_S, "dica": "Segure START"},
+                "hold": QUIT_HOLD_S, "a_frente": BTN_SOUTH, "a_tras": BTN_EAST,
+                "dica": "Segure START"},
 }
 
 
@@ -499,6 +513,7 @@ def _rotulo(nome):
 # =====================================================================
 throttle = 0   # -1000..1000 (frente/tras)
 turn = 0       # -1000..1000 (direita positiva)
+motor_a = 0    # motor extra na porta A: 1 frente, -1 tras, 0 parado
 _motores = None
 
 
@@ -514,14 +529,62 @@ class Motores(threading.Thread):
                 raise IOError("motor nao conectado")
         self._last = None
         self._erro = False
+        self.extra = None
+        self._extra_last = None
+        self._extra_tentou = 0
+        self._ligar_extra()
+
+    def _ligar_extra(self):
+        """Motor da porta A e opcional: tenta achar, sem travar se nao tiver."""
+        self._extra_tentou = time.time()
+        try:
+            m = ev3.Motor(MOTOR_EXTRA)   # serve para motor grande ou medio
+            if hasattr(m, "connected") and not m.connected:
+                return
+            m.stop_action = MOTOR_EXTRA_PARADA
+            self.extra = m
+            self._extra_last = None
+            print("Motor A encontrado ({}).".format(getattr(m, "driver_name", "?")))
+        except Exception:
+            self.extra = None
+
+    def _vel_extra(self):
+        try:
+            maxv = self.extra.max_speed
+        except Exception:
+            maxv = 1000
+        return int(maxv * MOTOR_EXTRA_VEL / 100.0)
+
+    def _atualizar_extra(self):
+        if self.extra is None:
+            # motor plugado depois: procura de novo a cada 2 s
+            if motor_a != 0 and time.time() - self._extra_tentou > 2:
+                self._ligar_extra()
+            if self.extra is None:
+                return
+        alvo = -motor_a if MOTOR_EXTRA_INVERTER else motor_a
+        if alvo == self._extra_last:
+            return
+        try:
+            if alvo == 0:
+                self.extra.stop()
+            else:
+                self.extra.run_forever(speed_sp=alvo * self._vel_extra())
+            self._extra_last = alvo
+        except Exception as e:
+            print("Motor A desconectado ({})".format(e))
+            self.extra = None
 
     def parar(self):
-        for m in (self.right_motor, self.left_motor):
+        for m in (self.right_motor, self.left_motor, self.extra):
+            if m is None:
+                continue
             try:
                 m.stop()
             except Exception:
                 pass
         self._last = (0, 0)
+        self._extra_last = 0
 
     def run(self):
         print("Motores ativos!")
@@ -536,6 +599,7 @@ class Motores(threading.Thread):
                         self.right_motor.run_forever(speed_sp=rs)
                         self.left_motor.run_forever(speed_sp=ls)
                     self._last = (rs, ls)
+                self._atualizar_extra()
                 self._erro = False
             except Exception as e:
                 if not self._erro:
@@ -563,9 +627,10 @@ def garantir_motores(tela, teclas):
 
 
 def parar_tudo():
-    global throttle, turn
+    global throttle, turn, motor_a
     throttle = 0
     turn = 0
+    motor_a = 0
     if _motores is not None:
         _motores.parar()
 
@@ -575,7 +640,7 @@ def parar_tudo():
 # =====================================================================
 def dirigir(path, tela, teclas):
     """Le o controle. Devolve 'menu' (pediu para sair) ou 'desconectado'."""
-    global throttle, turn
+    global throttle, turn, motor_a
     try:
         dev = evdev.InputDevice(path)
     except Exception as e:
@@ -586,14 +651,15 @@ def dirigir(path, tela, teclas):
     ranges = _axis_ranges(dev)
     print("Usando {} [{}] perfil={} eixos={}".format(dev.name, path, profile["label"], ranges))
     tela.mostrar("{} conectado".format(profile["label"]), [
-        "Analogico esquerdo:",
-        "  frente / re / vira",
-        "",
-        profile["dica"],
+        "Analogico: dirige",
+        "X / O: motor A",
+        profile["dica"] + " 1s",
+        "  = volta ao menu",
     ], "VOLTAR (EV3) = menu")
     _beep()
 
     quit_at = None
+    segurando = set()   # botoes do motor A apertados agora
     try:
         while True:
             if teclas.poll() == "backspace":
@@ -616,6 +682,15 @@ def dirigir(path, tela, teclas):
                         # eixo Y e invertido (cima = valor menor)
                         v = -scale_axis(event.value, ranges.get(ecodes.ABS_Y))
                         throttle = -v if INVERT_THROTTLE else v
+                elif event.type == ecodes.EV_KEY and event.code in (
+                        profile["a_frente"], profile["a_tras"]):
+                    if event.value:          # 1 = apertou, 2 = segurando
+                        segurando.add(event.code)
+                    else:
+                        segurando.discard(event.code)
+                    # os dois juntos = parado
+                    motor_a = (1 if profile["a_frente"] in segurando else 0) - \
+                        (1 if profile["a_tras"] in segurando else 0)
                 elif event.type == ecodes.EV_KEY and event.code in profile["quit"]:
                     if event.value == 1 and profile["hold"] <= 0:
                         return "menu"
